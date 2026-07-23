@@ -38,7 +38,7 @@ export default function LoginPage() {
       setToken(res.data.token);
       setUser(JSON.stringify(res.data.user));
       message.success('登录成功');
-      navigate('/', { replace: true });
+      navigate('/knowledge-bases', { replace: true });
     } catch {
       message.error('登录请求失败，请稍后重试');
     } finally {

@@ -1,63 +1,34 @@
-import { useState, useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { Layout, Menu, Breadcrumb, Avatar, Dropdown, Button, theme } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   DatabaseOutlined,
-  FileTextOutlined,
-  SettingOutlined,
   UserOutlined,
   LogoutOutlined,
   TeamOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
-  CommentOutlined,
+  ExperimentOutlined,
+  SafetyOutlined,
 } from '@ant-design/icons';
 import { logoutApi } from '@/api/auth';
 import { clearAuth, getUser } from '@/utils/auth';
+import { buildBreadcrumb, getMenuSelectedKey, matchKbId } from '@/configs/menu';
+import { resolveMenuKbId } from '@/utils/kbContext';
 
 const { Header, Sider, Content } = Layout;
 
 type MenuItem = Required<MenuProps>['items'][number];
-
-const menuItems: MenuItem[] = [
-  {
-    key: 'knowledge',
-    icon: <DatabaseOutlined />,
-    label: '知识库管理',
-    children: [
-      { key: '/knowledge/documents', icon: <FileTextOutlined />, label: '文档管理' },
-      { key: '/knowledge/settings', icon: <SettingOutlined />, label: '知识库设置' },
-    ],
-  },
-  {
-    key: 'policy-qa',
-    icon: <CommentOutlined />,
-    label: '制度问答',
-    children: [
-      { key: '/policy-qa', icon: <CommentOutlined />, label: '智能问答' },
-    ],
-  },
-  {
-    key: 'system',
-    icon: <SettingOutlined />,
-    label: '系统管理',
-    children: [{ key: '/system/users', icon: <TeamOutlined />, label: '用户管理' }],
-  },
-];
-
-const breadcrumbMap: Record<string, string> = {
-  '/knowledge/documents': '文档管理',
-  '/knowledge/settings': '知识库设置',
-  '/policy-qa': '智能问答',
-  '/system/users': '用户管理',
-};
 
 export default function MainLayout() {
   const [collapsed, setCollapsed] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const { token: { colorPrimary } } = theme.useToken();
+
+  const kbId = matchKbId(location.pathname);
+  const menuKbId = resolveMenuKbId(kbId);
 
   const userInfo = useMemo(() => {
     try {
@@ -68,30 +39,56 @@ export default function MainLayout() {
     }
   }, []);
 
-  const selectedKeys = [location.pathname];
+  const menuItems: MenuItem[] = useMemo(
+    () => [
+      {
+        key: 'knowledge',
+        icon: <DatabaseOutlined />,
+        label: '知识库管理',
+        children: [
+          { key: '/knowledge-bases', icon: <DatabaseOutlined />, label: '知识库列表' },
+          {
+            key: `/knowledge-bases/${menuKbId}/retrieval-test`,
+            icon: <ExperimentOutlined />,
+            label: '召回测试',
+          },
+        ],
+      },
+      {
+        key: 'system',
+        icon: <SafetyOutlined />,
+        label: '系统管理',
+        children: [
+          { key: '/users', icon: <TeamOutlined />, label: '用户管理' },
+          {
+            key: `/knowledge-bases/${menuKbId}/permissions`,
+            icon: <SafetyOutlined />,
+            label: '权限设置',
+          },
+        ],
+      },
+    ],
+    [menuKbId],
+  );
+
+  const selectedKeys = [getMenuSelectedKey(location.pathname)];
   const openKeys = useMemo(() => {
-    if (location.pathname.startsWith('/knowledge')) return ['knowledge'];
-    if (location.pathname.startsWith('/policy-qa')) return ['policy-qa'];
-    if (location.pathname.startsWith('/system')) return ['system'];
-    return [];
+    if (location.pathname.startsWith('/knowledge-bases')) {
+      return ['knowledge'];
+    }
+    if (location.pathname.startsWith('/users') || location.pathname.includes('/permissions')) {
+      return ['system'];
+    }
+    return ['knowledge'];
   }, [location.pathname]);
 
-  const breadcrumbItems = useMemo(() => {
-    const items = [{ title: '首页' }];
-    if (location.pathname.startsWith('/knowledge')) {
-      items.push({ title: '知识库管理' });
-    } else if (location.pathname.startsWith('/policy-qa')) {
-      items.push({ title: '制度问答' });
-    } else if (location.pathname.startsWith('/system')) {
-      items.push({ title: '系统管理' });
-    }
-    const pageName = breadcrumbMap[location.pathname];
-    if (pageName) items.push({ title: pageName });
-    return items;
-  }, [location.pathname]);
+  const breadcrumbItems = useMemo(
+    () => buildBreadcrumb(location.pathname),
+    [location.pathname],
+  );
 
   const handleMenuClick: MenuProps['onClick'] = ({ key }) => {
-    navigate(key);
+    if (typeof key === 'string') navigate(key);
   };
 
   const handleLogout = async () => {
@@ -193,7 +190,7 @@ export default function MainLayout() {
         </Header>
 
         <Content style={{ background: '#f5f5f5' }}>
-          <div className={`kb-content${location.pathname.startsWith('/policy-qa') ? ' kb-content--flush' : ''}`}>
+          <div className="kb-content">
             <Outlet />
           </div>
         </Content>

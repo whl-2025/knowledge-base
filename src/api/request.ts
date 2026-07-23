@@ -14,7 +14,12 @@ export async function mockRequest<T>(
   message = 'success',
 ): Promise<ApiResponse<T>> {
   await delay(ms);
-  return { code, message, data };
+  return {
+    code,
+    message,
+    request_id: `req_${Math.random().toString(36).slice(2, 10)}`,
+    data,
+  };
 }
 
 export async function request<T>(

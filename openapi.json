@@ -1,0 +1,2765 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OIA 知识库管理 API",
+    "description": "## 知识库后端服务 (policy-kb-api)\n\n负责后台知识资产管理、文件解析、分片治理、Milvus Hybrid Search 召回。\n\n### 功能模块\n| 模块 | 说明 |\n|------|------|\n| **知识库管理** | 创建、列表、详情、修改、软删除 |\n| **文件管理** | 上传（MinIO）、触发解析、状态查询、重试、删除 |\n| **分片管理** | 分片列表、分片详情（v1 只读） |\n| **检索** | 管理端召回测试（Hybrid Search → RRF → Rerank） |\n| **内部接口** | 统一召回接口（供 policy-qa-api 调用） |\n| **系统** | 健康检查 |\n\n### 鉴权\n| 调用方 | Token | Header |\n|--------|-------|--------|\n| 知识库前端 kb_web | `KB_API_TOKEN` | `Authorization: Bearer <token>` |\n| 制度问答后端 policy-qa-api | `KB_INTERNAL_TOKEN` | `Authorization: Bearer <token>` |\n\n### 响应格式\n所有接口统一使用 `{ code, message, request_id, data }` 信封格式。\n- `code=0` 成功\n- `code=1xxx` 客户端错误\n- `code=5xxx` 服务端错误\n",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "summary": "健康检查",
+        "description": "返回服务及各依赖（MySQL、Redis、MinIO、Milvus）的连通状态。供 Nginx/K8s 探活使用。",
+        "operationId": "health_check_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_dict_"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge-bases": {
+      "post": {
+        "tags": [
+          "知识库管理"
+        ],
+        "summary": "创建知识库",
+        "description": "创建一个新的知识库，配置 embedding 模型、分片策略和 rerank 模型。",
+        "operationId": "create_knowledge_base_api_v1_knowledge_bases_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnowledgeBaseCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_KnowledgeBaseResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "知识库管理"
+        ],
+        "summary": "知识库列表",
+        "description": "分页查询知识库列表，支持按状态筛选和按名称搜索。",
+        "operationId": "list_knowledge_bases_api_v1_knowledge_bases_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "筛选状态：active / disabled / archived",
+              "title": "Status"
+            },
+            "description": "筛选状态：active / disabled / archived"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按名称模糊搜索",
+              "title": "Search"
+            },
+            "description": "按名称模糊搜索"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_PaginatedData_KnowledgeBaseResponse__"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge-bases/{kb_id}": {
+      "get": {
+        "tags": [
+          "知识库管理"
+        ],
+        "summary": "知识库详情",
+        "description": "根据 kb_id 查询知识库详情。",
+        "operationId": "get_knowledge_base_api_v1_knowledge_bases__kb_id__get",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_KnowledgeBaseResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "知识库管理"
+        ],
+        "summary": "修改知识库",
+        "description": "部分更新知识库信息，仅更新传入的字段。",
+        "operationId": "update_knowledge_base_api_v1_knowledge_bases__kb_id__put",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnowledgeBaseUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_KnowledgeBaseResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "知识库管理"
+        ],
+        "summary": "删除知识库（软删除）",
+        "description": "软删除知识库：标记 status='disabled'，数据保留不删除。",
+        "operationId": "delete_knowledge_base_api_v1_knowledge_bases__kb_id__delete",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge-bases/{kb_id}/documents/upload": {
+      "post": {
+        "tags": [
+          "文件管理"
+        ],
+        "summary": "上传文件",
+        "description": "上传文件到 MinIO，返回 doc_id 列表（不入队解析）。\n\n**校验规则：**\n- 文件类型白名单：pdf / docx / xlsx / md / txt\n- 文件大小：最大 50MB\n- 同知识库内相同 SHA-256 hash 拒绝上传（409）",
+        "operationId": "upload_documents_api_v1_knowledge_bases__kb_id__documents_upload_post",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_documents_api_v1_knowledge_bases__kb_id__documents_upload_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_UploadResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{doc_id}/parse": {
+      "post": {
+        "tags": [
+          "文件管理"
+        ],
+        "summary": "触发解析",
+        "description": "前端选择解析方式后触发解析，写入 Redis 队列由 Worker 消费。默认 parse_mode='policy_parse'。",
+        "operationId": "trigger_parse_api_v1_documents__doc_id__parse_post",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParseRequest",
+                "default": {
+                  "parse_mode": "policy_parse"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ParseJobResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge-bases/{kb_id}/documents": {
+      "get": {
+        "tags": [
+          "文件管理"
+        ],
+        "summary": "文件列表",
+        "description": "分页查询知识库下的文件列表，支持按解析状态和文件类型筛选。",
+        "operationId": "list_documents_api_v1_knowledge_bases__kb_id__documents_get",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          },
+          {
+            "name": "parse_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "筛选解析状态：uploaded / queued / parsing / ready / failed",
+              "title": "Parse Status"
+            },
+            "description": "筛选解析状态：uploaded / queued / parsing / ready / failed"
+          },
+          {
+            "name": "file_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "筛选文件类型：pdf / docx / xlsx / md / txt",
+              "title": "File Type"
+            },
+            "description": "筛选文件类型：pdf / docx / xlsx / md / txt"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_PaginatedData_DocumentResponse__"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{doc_id}": {
+      "get": {
+        "tags": [
+          "文件管理"
+        ],
+        "summary": "文件详情",
+        "description": "根据 doc_id 查询文件详情。",
+        "operationId": "get_document_api_v1_documents__doc_id__get",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_DocumentResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "文件管理"
+        ],
+        "summary": "删除文件",
+        "description": "删除文件及其所有分片（MySQL + MinIO 数据）。",
+        "operationId": "delete_document_api_v1_documents__doc_id__delete",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{doc_id}/parse-job": {
+      "get": {
+        "tags": [
+          "文件管理"
+        ],
+        "summary": "解析任务状态",
+        "description": "查询文件的解析任务状态，含 10 步 steps 进度，供前端轮询展示。",
+        "operationId": "get_parse_job_api_v1_documents__doc_id__parse_job_get",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ParseJobResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{doc_id}/retry": {
+      "post": {
+        "tags": [
+          "文件管理"
+        ],
+        "summary": "重试解析",
+        "description": "失败后重试解析：从失败 step 继续，已完成 step 不重复执行。最多重试 3 次。",
+        "operationId": "retry_parse_api_v1_documents__doc_id__retry_post",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ParseJobResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{doc_id}/chunks": {
+      "get": {
+        "tags": [
+          "分片管理"
+        ],
+        "summary": "分片列表",
+        "description": "分页查询文件下的分片列表。v1 只读，后期迭代支持修改和删除。",
+        "operationId": "list_chunks_api_v1_documents__doc_id__chunks_get",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          },
+          {
+            "name": "chunk_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "筛选层级类型：document_title / chapter / section / article",
+              "title": "Chunk Type"
+            },
+            "description": "筛选层级类型：document_title / chapter / section / article"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_PaginatedData_ChunkResponse__"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/chunks/{chunk_id}": {
+      "get": {
+        "tags": [
+          "分片管理"
+        ],
+        "summary": "分片详情",
+        "description": "根据 chunk_id 查询分片详情，含 content、summary、embedding_text 完整内容。",
+        "operationId": "get_chunk_api_v1_chunks__chunk_id__get",
+        "parameters": [
+          {
+            "name": "chunk_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Chunk Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ChunkDetailResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge-bases/{kb_id}/retrieval-test": {
+      "post": {
+        "tags": [
+          "检索"
+        ],
+        "summary": "召回测试",
+        "description": "管理端召回效果测试。支持三种检索模式：\n\n- **hybrid**（默认）：Dense + Sparse → RRF 融合 → Rerank 精排\n- **dense_only**：仅 Dense 向量检索 + Rerank\n- **sparse_only**：仅 BM25 稀疏检索 + Rerank\n\n返回每条结果的 chunk_id、content、score 及各阶段耗时。",
+        "operationId": "retrieval_test_api_v1_knowledge_bases__kb_id__retrieval_test_post",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_API_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_API_TOKEN>"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetrievalTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_RetrievalResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/retrieval": {
+      "post": {
+        "tags": [
+          "内部接口"
+        ],
+        "summary": "内部统一召回",
+        "description": "统一内部检索 API，供制度问答后端、自动化巡检、批量问答等内部消费者调用。\n\n**鉴权：** `Authorization: Bearer <KB_INTERNAL_TOKEN>`，与前端 API 的 KB_API_TOKEN 独立。\n\n**请求 Headers：**\n- `Authorization: Bearer <KB_INTERNAL_TOKEN>`\n- `Content-Type: application/json`\n- `X-Request-ID: <UUID>`（可选，传入则原样返回）\n\n**检索模式：**\n- `hybrid`（默认）：Dense + Sparse → RRF 融合 → Rerank\n- `dense_only`：仅 Dense 向量检索\n- `sparse_only`：仅 BM25 稀疏检索\n\n**超时：** 默认 30s，超时返回 504。",
+        "operationId": "internal_retrieval_api_v1_retrieval_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Bearer <KB_INTERNAL_TOKEN>",
+              "title": "Authorization"
+            },
+            "description": "Bearer <KB_INTERNAL_TOKEN>"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalRetrievalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_RetrievalResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "APIResponse_ChunkDetailResponse_": {
+        "properties": {
+          "code": {
+            "type": "integer",
+            "title": "Code",
+            "description": "0=成功，1xxx=客户端错误，5xxx=服务端错误",
+            "default": 0
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "状态描述",
+            "default": "ok"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "请求追踪 ID",
+            "default": ""
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChunkDetailResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "业务数据，错误时为 null"
+          }
+        },
+        "type": "object",
+        "title": "APIResponse[ChunkDetailResponse]",
+        "example": {
+          "code": 0,
+          "data": {},
+          "message": "ok",
+          "request_id": "req_a1b2c3d4"
+        }
+      },
+      "APIResponse_DocumentResponse_": {
+        "properties": {
+          "code": {
+            "type": "integer",
+            "title": "Code",
+            "description": "0=成功，1xxx=客户端错误，5xxx=服务端错误",
+            "default": 0
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "状态描述",
+            "default": "ok"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "请求追踪 ID",
+            "default": ""
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "业务数据，错误时为 null"
+          }
+        },
+        "type": "object",
+        "title": "APIResponse[DocumentResponse]",
+        "example": {
+          "code": 0,
+          "data": {},
+          "message": "ok",
+          "request_id": "req_a1b2c3d4"
+        }
+      },
+      "APIResponse_KnowledgeBaseResponse_": {
+        "properties": {
+          "code": {
+            "type": "integer",
+            "title": "Code",
+            "description": "0=成功，1xxx=客户端错误，5xxx=服务端错误",
+            "default": 0
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "状态描述",
+            "default": "ok"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "请求追踪 ID",
+            "default": ""
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KnowledgeBaseResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "业务数据，错误时为 null"
+          }
+        },
+        "type": "object",
+        "title": "APIResponse[KnowledgeBaseResponse]",
+        "example": {
+          "code": 0,
+          "data": {},
+          "message": "ok",
+          "request_id": "req_a1b2c3d4"
+        }
+      },
+      "APIResponse_PaginatedData_ChunkResponse__": {
+        "properties": {
+          "code": {
+            "type": "integer",
+            "title": "Code",
+            "description": "0=成功，1xxx=客户端错误，5xxx=服务端错误",
+            "default": 0
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "状态描述",
+            "default": "ok"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "请求追踪 ID",
+            "default": ""
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginatedData_ChunkResponse_"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "业务数据，错误时为 null"
+          }
+        },
+        "type": "object",
+        "title": "APIResponse[PaginatedData[ChunkResponse]]",
+        "example": {
+          "code": 0,
+          "data": {},
+          "message": "ok",
+          "request_id": "req_a1b2c3d4"
+        }
+      },
+      "APIResponse_PaginatedData_DocumentResponse__": {
+        "properties": {
+          "code": {
+            "type": "integer",
+            "title": "Code",
+            "description": "0=成功，1xxx=客户端错误，5xxx=服务端错误",
+            "default": 0
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "状态描述",
+            "default": "ok"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "请求追踪 ID",
+            "default": ""
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginatedData_DocumentResponse_"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "业务数据，错误时为 null"
+          }
+        },
+        "type": "object",
+        "title": "APIResponse[PaginatedData[DocumentResponse]]",
+        "example": {
+          "code": 0,
+          "data": {},
+          "message": "ok",
+          "request_id": "req_a1b2c3d4"
+        }
+      },
+      "APIResponse_PaginatedData_KnowledgeBaseResponse__": {
+        "properties": {
+          "code": {
+            "type": "integer",
+            "title": "Code",
+            "description": "0=成功，1xxx=客户端错误，5xxx=服务端错误",
+            "default": 0
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "状态描述",
+            "default": "ok"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "请求追踪 ID",
+            "default": ""
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginatedData_KnowledgeBaseResponse_"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "业务数据，错误时为 null"
+          }
+        },
+        "type": "object",
+        "title": "APIResponse[PaginatedData[KnowledgeBaseResponse]]",
+        "example": {
+          "code": 0,
+          "data": {},
+          "message": "ok",
+          "request_id": "req_a1b2c3d4"
+        }
+      },
+      "APIResponse_ParseJobResponse_": {
+        "properties": {
+          "code": {
+            "type": "integer",
+            "title": "Code",
+            "description": "0=成功，1xxx=客户端错误，5xxx=服务端错误",
+            "default": 0
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "状态描述",
+            "default": "ok"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "请求追踪 ID",
+            "default": ""
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParseJobResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "业务数据，错误时为 null"
+          }
+        },
+        "type": "object",
+        "title": "APIResponse[ParseJobResponse]",
+        "example": {
+          "code": 0,
+          "data": {},
+          "message": "ok",
+          "request_id": "req_a1b2c3d4"
+        }
+      },
+      "APIResponse_RetrievalResponse_": {
+        "properties": {
+          "code": {
+            "type": "integer",
+            "title": "Code",
+            "description": "0=成功，1xxx=客户端错误，5xxx=服务端错误",
+            "default": 0
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "状态描述",
+            "default": "ok"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "请求追踪 ID",
+            "default": ""
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetrievalResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "业务数据，错误时为 null"
+          }
+        },
+        "type": "object",
+        "title": "APIResponse[RetrievalResponse]",
+        "example": {
+          "code": 0,
+          "data": {},
+          "message": "ok",
+          "request_id": "req_a1b2c3d4"
+        }
+      },
+      "APIResponse_UploadResponse_": {
+        "properties": {
+          "code": {
+            "type": "integer",
+            "title": "Code",
+            "description": "0=成功，1xxx=客户端错误，5xxx=服务端错误",
+            "default": 0
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "状态描述",
+            "default": "ok"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "请求追踪 ID",
+            "default": ""
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UploadResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "业务数据，错误时为 null"
+          }
+        },
+        "type": "object",
+        "title": "APIResponse[UploadResponse]",
+        "example": {
+          "code": 0,
+          "data": {},
+          "message": "ok",
+          "request_id": "req_a1b2c3d4"
+        }
+      },
+      "APIResponse_dict_": {
+        "properties": {
+          "code": {
+            "type": "integer",
+            "title": "Code",
+            "description": "0=成功，1xxx=客户端错误，5xxx=服务端错误",
+            "default": 0
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "状态描述",
+            "default": "ok"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "请求追踪 ID",
+            "default": ""
+          },
+          "data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data",
+            "description": "业务数据，错误时为 null"
+          }
+        },
+        "type": "object",
+        "title": "APIResponse[dict]",
+        "example": {
+          "code": 0,
+          "data": {},
+          "message": "ok",
+          "request_id": "req_a1b2c3d4"
+        }
+      },
+      "Body_upload_documents_api_v1_knowledge_bases__kb_id__documents_upload_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string",
+              "contentMediaType": "application/octet-stream"
+            },
+            "type": "array",
+            "title": "Files",
+            "description": "上传文件列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "title": "Body_upload_documents_api_v1_knowledge_bases__kb_id__documents_upload_post"
+      },
+      "ChunkDetailResponse": {
+        "properties": {
+          "chunk_id": {
+            "type": "string",
+            "title": "Chunk Id",
+            "description": "分片业务 ID"
+          },
+          "kb_id": {
+            "type": "string",
+            "title": "Kb Id",
+            "description": "所属知识库 ID"
+          },
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id",
+            "description": "所属文件 ID"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content",
+            "description": "原始文本内容（前端展示用）"
+          },
+          "chunk_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Type",
+            "description": "层级类型：document_title（全文标题）/ chapter（章）/ section（节）/ article（条）"
+          },
+          "embedding_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Text",
+            "description": "向量化文本"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary",
+            "description": "chunk 摘要"
+          },
+          "chunk_index": {
+            "type": "integer",
+            "title": "Chunk Index",
+            "description": "文件内分片序号，从 0 开始"
+          },
+          "page_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Start",
+            "description": "起始页码"
+          },
+          "page_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page End",
+            "description": "结束页码"
+          },
+          "element_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Element Ids",
+            "description": "包含的 element ID 列表"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "active / modified / deleted",
+            "default": "active"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At",
+            "description": "创建时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chunk_id",
+          "kb_id",
+          "doc_id",
+          "content",
+          "chunk_index"
+        ],
+        "title": "ChunkDetailResponse",
+        "description": "分片详情（比列表多显示 summary 和 embedding_text 完整内容）"
+      },
+      "ChunkResponse": {
+        "properties": {
+          "chunk_id": {
+            "type": "string",
+            "title": "Chunk Id",
+            "description": "分片业务 ID"
+          },
+          "kb_id": {
+            "type": "string",
+            "title": "Kb Id",
+            "description": "所属知识库 ID"
+          },
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id",
+            "description": "所属文件 ID"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content",
+            "description": "原始文本内容（前端展示用）"
+          },
+          "chunk_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Type",
+            "description": "层级类型：document_title（全文标题）/ chapter（章）/ section（节）/ article（条）"
+          },
+          "embedding_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Text",
+            "description": "向量化文本"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary",
+            "description": "chunk 摘要"
+          },
+          "chunk_index": {
+            "type": "integer",
+            "title": "Chunk Index",
+            "description": "文件内分片序号，从 0 开始"
+          },
+          "page_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Start",
+            "description": "起始页码"
+          },
+          "page_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page End",
+            "description": "结束页码"
+          },
+          "element_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Element Ids",
+            "description": "包含的 element ID 列表"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "active / modified / deleted",
+            "default": "active"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At",
+            "description": "创建时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chunk_id",
+          "kb_id",
+          "doc_id",
+          "content",
+          "chunk_index"
+        ],
+        "title": "ChunkResponse",
+        "description": "分片响应"
+      },
+      "ChunkStrategyConfig": {
+        "properties": {
+          "max_chunk_size": {
+            "type": "integer",
+            "maximum": 8192,
+            "minimum": 128,
+            "title": "Max Chunk Size",
+            "description": "chunk 最大 token 数",
+            "default": 1024
+          },
+          "parent_child_enabled": {
+            "type": "boolean",
+            "title": "Parent Child Enabled",
+            "description": "是否生成父子 chunk（v2 实现）",
+            "default": false
+          },
+          "table_enhancement": {
+            "type": "boolean",
+            "title": "Table Enhancement",
+            "description": "表格增强",
+            "default": true
+          },
+          "image_enhancement": {
+            "type": "boolean",
+            "title": "Image Enhancement",
+            "description": "图片增强",
+            "default": false
+          },
+          "summary_enhancement": {
+            "type": "boolean",
+            "title": "Summary Enhancement",
+            "description": "分层摘要增强",
+            "default": true
+          },
+          "structure_rebuild": {
+            "type": "boolean",
+            "title": "Structure Rebuild",
+            "description": "结构重建",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "ChunkStrategyConfig",
+        "description": "分片策略参数"
+      },
+      "ChunkStrategyCreate": {
+        "properties": {
+          "strategy_type": {
+            "type": "string",
+            "title": "Strategy Type",
+            "description": "策略类型：policy_default / fixed_size",
+            "default": "policy_default"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ChunkStrategyConfig"
+          }
+        },
+        "type": "object",
+        "title": "ChunkStrategyCreate",
+        "description": "创建知识库时的分片策略"
+      },
+      "DocumentResponse": {
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id",
+            "description": "文件业务 ID"
+          },
+          "kb_id": {
+            "type": "string",
+            "title": "Kb Id",
+            "description": "所属知识库 ID"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename",
+            "description": "原始文件名"
+          },
+          "file_type": {
+            "type": "string",
+            "title": "File Type",
+            "description": "pdf / docx / xlsx / md / txt"
+          },
+          "file_size": {
+            "type": "integer",
+            "title": "File Size",
+            "description": "文件字节数"
+          },
+          "file_hash": {
+            "type": "string",
+            "title": "File Hash",
+            "description": "SHA-256 hash"
+          },
+          "page_count": {
+            "type": "integer",
+            "title": "Page Count",
+            "description": "总页数",
+            "default": 0
+          },
+          "parse_status": {
+            "type": "string",
+            "title": "Parse Status",
+            "description": "uploaded / queued / parsing / indexing / ready / failed"
+          },
+          "parse_error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parse Error",
+            "description": "解析失败信息"
+          },
+          "chunk_count": {
+            "type": "integer",
+            "title": "Chunk Count",
+            "description": "分片数量",
+            "default": 0
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At",
+            "description": "上传时间"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "最后更新时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "doc_id",
+          "kb_id",
+          "filename",
+          "file_type",
+          "file_size",
+          "file_hash",
+          "parse_status"
+        ],
+        "title": "DocumentResponse",
+        "description": "文件响应"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "InternalRetrievalRequest": {
+        "properties": {
+          "kb_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Kb Ids",
+            "description": "知识库 ID 列表"
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Query",
+            "description": "检索查询文本"
+          },
+          "top_k": {
+            "type": "integer",
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Top K",
+            "description": "融合后候选数",
+            "default": 20
+          },
+          "rerank_top_k": {
+            "type": "integer",
+            "maximum": 20,
+            "minimum": 1,
+            "title": "Rerank Top K",
+            "description": "Rerank 后返回数量",
+            "default": 5
+          },
+          "retrieval_mode": {
+            "type": "string",
+            "title": "Retrieval Mode",
+            "description": "hybrid / dense_only / sparse_only",
+            "default": "hybrid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kb_ids",
+          "query"
+        ],
+        "title": "InternalRetrievalRequest",
+        "description": "内部统一召回请求（供 policy-qa-api 调用）",
+        "example": {
+          "kb_ids": [
+            "kb_abc123",
+            "kb_def456"
+          ],
+          "query": "入网机构需要满足哪些技术要求？",
+          "rerank_top_k": 5,
+          "retrieval_mode": "hybrid",
+          "top_k": 20
+        }
+      },
+      "KnowledgeBaseCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "description": "知识库名称"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "描述",
+            "default": ""
+          },
+          "embedding_model": {
+            "type": "string",
+            "title": "Embedding Model",
+            "description": "embedding 模型名",
+            "default": "bge-m3"
+          },
+          "chunk_strategy": {
+            "$ref": "#/components/schemas/ChunkStrategyCreate",
+            "description": "分片策略"
+          },
+          "rerank_model": {
+            "type": "string",
+            "title": "Rerank Model",
+            "description": "rerank 模型名",
+            "default": "qwen3-reranker-0.6B"
+          },
+          "visibility": {
+            "type": "string",
+            "title": "Visibility",
+            "description": "private / public",
+            "default": "private"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "KnowledgeBaseCreate",
+        "description": "创建知识库请求",
+        "example": {
+          "chunk_strategy": {
+            "config": {
+              "image_enhancement": false,
+              "max_chunk_size": 1024,
+              "parent_child_enabled": false,
+              "structure_rebuild": true,
+              "summary_enhancement": true,
+              "table_enhancement": true
+            },
+            "strategy_type": "policy_default"
+          },
+          "description": "支付相关制度、规范、操作手册",
+          "embedding_model": "bge-m3",
+          "name": "支付制度知识库",
+          "rerank_model": "qwen3-reranker-0.6B",
+          "visibility": "private"
+        }
+      },
+      "KnowledgeBaseResponse": {
+        "properties": {
+          "kb_id": {
+            "type": "string",
+            "title": "Kb Id",
+            "description": "知识库业务 ID"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "知识库名称"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "描述",
+            "default": ""
+          },
+          "embedding_model": {
+            "type": "string",
+            "title": "Embedding Model",
+            "description": "embedding 模型名"
+          },
+          "rerank_model": {
+            "type": "string",
+            "title": "Rerank Model",
+            "description": "rerank 模型名"
+          },
+          "visibility": {
+            "type": "string",
+            "title": "Visibility",
+            "description": "private / public"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "active / disabled / archived"
+          },
+          "doc_count": {
+            "type": "integer",
+            "title": "Doc Count",
+            "description": "文件数量",
+            "default": 0
+          },
+          "chunk_count": {
+            "type": "integer",
+            "title": "Chunk Count",
+            "description": "分片数量",
+            "default": 0
+          },
+          "total_size_bytes": {
+            "type": "integer",
+            "title": "Total Size Bytes",
+            "description": "文件总大小",
+            "default": 0
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At",
+            "description": "创建时间"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "更新时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kb_id",
+          "name",
+          "embedding_model",
+          "rerank_model",
+          "visibility",
+          "status"
+        ],
+        "title": "KnowledgeBaseResponse",
+        "description": "知识库响应"
+      },
+      "KnowledgeBaseUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "知识库名称"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "描述"
+          },
+          "embedding_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Model",
+            "description": "embedding 模型名"
+          },
+          "chunk_strategy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChunkStrategyCreate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分片策略"
+          },
+          "rerank_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Model",
+            "description": "rerank 模型名"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility",
+            "description": "private / public"
+          }
+        },
+        "type": "object",
+        "title": "KnowledgeBaseUpdate",
+        "description": "修改知识库请求（部分更新）"
+      },
+      "LatencyBreakdown": {
+        "properties": {
+          "embedding": {
+            "type": "integer",
+            "title": "Embedding",
+            "description": "embedding 耗时 ms",
+            "default": 0
+          },
+          "milvus_hybrid": {
+            "type": "integer",
+            "title": "Milvus Hybrid",
+            "description": "Milvus hybrid_search 耗时 ms",
+            "default": 0
+          },
+          "rerank": {
+            "type": "integer",
+            "title": "Rerank",
+            "description": "rerank 耗时 ms",
+            "default": 0
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "总耗时 ms",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "LatencyBreakdown",
+        "description": "检索延时分布"
+      },
+      "PaginatedData_ChunkResponse_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChunkResponse"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "数据列表"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "总条数",
+            "default": 0
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page",
+            "description": "当前页码",
+            "default": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size",
+            "description": "每页条数",
+            "default": 20
+          }
+        },
+        "type": "object",
+        "title": "PaginatedData[ChunkResponse]"
+      },
+      "PaginatedData_DocumentResponse_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentResponse"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "数据列表"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "总条数",
+            "default": 0
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page",
+            "description": "当前页码",
+            "default": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size",
+            "description": "每页条数",
+            "default": 20
+          }
+        },
+        "type": "object",
+        "title": "PaginatedData[DocumentResponse]"
+      },
+      "PaginatedData_KnowledgeBaseResponse_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeBaseResponse"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "数据列表"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "总条数",
+            "default": 0
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page",
+            "description": "当前页码",
+            "default": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size",
+            "description": "每页条数",
+            "default": 20
+          }
+        },
+        "type": "object",
+        "title": "PaginatedData[KnowledgeBaseResponse]"
+      },
+      "ParseJobResponse": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id",
+            "description": "任务 ID"
+          },
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id",
+            "description": "文件 ID"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "queued / running / completed / failed"
+          },
+          "current_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Step",
+            "description": "当前执行步骤"
+          },
+          "retry_count": {
+            "type": "integer",
+            "title": "Retry Count",
+            "description": "已重试次数",
+            "default": 0
+          },
+          "max_retries": {
+            "type": "integer",
+            "title": "Max Retries",
+            "description": "最大重试次数",
+            "default": 3
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/ParseJobStep"
+            },
+            "type": "array",
+            "title": "Steps",
+            "description": "10 步进度"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At",
+            "description": "创建时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "doc_id",
+          "status"
+        ],
+        "title": "ParseJobResponse",
+        "description": "解析任务状态响应"
+      },
+      "ParseJobStep": {
+        "properties": {
+          "step_name": {
+            "type": "string",
+            "title": "Step Name",
+            "description": "步骤名"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "pending / running / completed / failed / skipped"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms",
+            "description": "耗时（毫秒）"
+          },
+          "retry_count": {
+            "type": "integer",
+            "title": "Retry Count",
+            "description": "本步骤重试次数",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "step_name",
+          "status"
+        ],
+        "title": "ParseJobStep",
+        "description": "解析步骤状态"
+      },
+      "ParseRequest": {
+        "properties": {
+          "parse_mode": {
+            "type": "string",
+            "title": "Parse Mode",
+            "description": "解析方式：policy_parse（制度解析，完整 10 步 pipeline）",
+            "default": "policy_parse"
+          }
+        },
+        "type": "object",
+        "title": "ParseRequest",
+        "description": "触发解析请求"
+      },
+      "RetrievalResponse": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/RetrievalResult"
+            },
+            "type": "array",
+            "title": "Results",
+            "description": "检索结果列表"
+          },
+          "latency_ms": {
+            "$ref": "#/components/schemas/LatencyBreakdown",
+            "description": "各阶段耗时"
+          }
+        },
+        "type": "object",
+        "title": "RetrievalResponse",
+        "description": "检索响应 data"
+      },
+      "RetrievalResult": {
+        "properties": {
+          "chunk_id": {
+            "type": "string",
+            "title": "Chunk Id",
+            "description": "分片 ID"
+          },
+          "kb_id": {
+            "type": "string",
+            "title": "Kb Id",
+            "description": "知识库 ID"
+          },
+          "kb_name": {
+            "type": "string",
+            "title": "Kb Name",
+            "description": "知识库名称"
+          },
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id",
+            "description": "文件 ID"
+          },
+          "doc_name": {
+            "type": "string",
+            "title": "Doc Name",
+            "description": "文件名"
+          },
+          "chunk_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Type",
+            "description": "chunk 层级类型"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content",
+            "description": "分片文本内容"
+          },
+          "page_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Start",
+            "description": "起始页码"
+          },
+          "page_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page End",
+            "description": "结束页码"
+          },
+          "element_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Element Ids",
+            "description": "归属的 element ID 列表，供溯源使用"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "description": "排序分数（hybrid=RRF融合分，rerank后=rerank分）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chunk_id",
+          "kb_id",
+          "kb_name",
+          "doc_id",
+          "doc_name",
+          "content",
+          "score"
+        ],
+        "title": "RetrievalResult",
+        "description": "单条检索结果"
+      },
+      "RetrievalTestRequest": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Query",
+            "description": "检索查询文本"
+          },
+          "top_k": {
+            "type": "integer",
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Top K",
+            "description": "融合后候选数",
+            "default": 20
+          },
+          "rerank_top_k": {
+            "type": "integer",
+            "maximum": 20,
+            "minimum": 1,
+            "title": "Rerank Top K",
+            "description": "Rerank 后返回数量",
+            "default": 5
+          },
+          "retrieval_mode": {
+            "type": "string",
+            "title": "Retrieval Mode",
+            "description": "检索模式：hybrid / dense_only / sparse_only",
+            "default": "hybrid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "RetrievalTestRequest",
+        "description": "管理端召回测试请求"
+      },
+      "UploadResponse": {
+        "properties": {
+          "uploaded": {
+            "items": {
+              "$ref": "#/components/schemas/UploadResult"
+            },
+            "type": "array",
+            "title": "Uploaded",
+            "description": "成功上传列表"
+          },
+          "duplicates": {
+            "items": {
+              "$ref": "#/components/schemas/UploadResult"
+            },
+            "type": "array",
+            "title": "Duplicates",
+            "description": "重复文件（跳过）"
+          }
+        },
+        "type": "object",
+        "title": "UploadResponse",
+        "description": "上传响应"
+      },
+      "UploadResult": {
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id",
+            "description": "文件业务 ID"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename",
+            "description": "原始文件名"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "uploaded / duplicate",
+            "default": "uploaded"
+          }
+        },
+        "type": "object",
+        "required": [
+          "doc_id",
+          "filename"
+        ],
+        "title": "UploadResult",
+        "description": "上传结果"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    },
+    "securitySchemes": {
+      "KB_API_TOKEN": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "知识库前端 (kb_web) — 开发: dev-kb-api-token-2026"
+      },
+      "KB_INTERNAL_TOKEN": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "制度问答后端 (policy-qa-api) — 开发: dev-kb-internal-token-2026"
+      }
+    }
+  },
+  "security": [
+    {
+      "KB_API_TOKEN": []
+    },
+    {
+      "KB_INTERNAL_TOKEN": []
+    }
+  ]
+}
